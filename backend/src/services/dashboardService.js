@@ -60,6 +60,7 @@ class DashboardService {
       derniersMembres,
       versementAgg,
       cotisationsVersements,
+      derniersVersements,
     ] = await Promise.all([
       prisma.membre.groupBy({
         by: ['branche'],
@@ -178,6 +179,28 @@ class DashboardService {
           _count: { select: { versements: true } },
         },
       }),
+      prisma.versement.findMany({
+        where: { cotisation: cotisationWhere },
+        orderBy: { datePaiement: 'desc' },
+        take: 12,
+        select: {
+          id: true,
+          montant: true,
+          provider: true,
+          modePaiement: true,
+          datePaiement: true,
+          referenceExterne: true,
+          cotisation: {
+            select: {
+              idPaiement: true,
+              statut: true,
+              activite: { select: { nom: true, prefixeIdPaiement: true } },
+              membre: { select: { nom: true, prenom: true, idMembre: true } },
+              region: { select: { nom: true } },
+            },
+          },
+        },
+      }),
     ]);
 
     const brancheMap = Object.fromEntries(
@@ -196,18 +219,18 @@ class DashboardService {
     for (const row of cotStatut) {
       const n = row._count._all;
       totalCotisations += n;
-      if (row.statut === 'PAYE') payees = n;
-      else if (row.statut === 'PARTIEL') partielles = n;
-      else if (row.statut === 'EN_ATTENTE') enAttente = n;
+      if (row.statut === 'PAYE') payees += n;
+      else if (row.statut === 'PARTIEL') partielles += n;
+      else if (row.statut === 'EN_ATTENTE') enAttente += n;
       montantAttendu += Number(row._sum.montant || 0);
       montantPercu += Number(row._sum.montantPaye || 0);
     }
 
+    const recues = payees + partielles;
     const nbVersements = Number(versementAgg?._count?._all || 0);
     const montantVersements = Number(versementAgg?._sum?.montant || 0);
     if (nbVersements > 0) {
       montantPercu = montantVersements;
-      montantAttendu = montantVersements;
     }
 
     const versementsParActivite = new Map();
@@ -259,7 +282,7 @@ class DashboardService {
         montantPercu: 0,
       };
       cur.total += row._count._all;
-      if (row.statut === 'PAYE') cur.payees += row._count._all;
+      if (row.statut === 'PAYE' || row.statut === 'PARTIEL') cur.payees += row._count._all;
       cur.montantAttendu += Number(row._sum.montant || 0);
       cur.montantPercu += Number(row._sum.montantPaye || 0);
       cotReg.set(row.regionId, cur);
@@ -275,6 +298,7 @@ class DashboardService {
       };
       const v = versementsParRegion.get(region.id) || { nb: 0, montant: 0 };
       const montant = v.nb > 0 ? v.montant : c.montantPercu;
+      const payeesRegion = c.payees;
       return {
         regionId: region.id,
         nom: region.nom,
@@ -283,10 +307,10 @@ class DashboardService {
         flambeaux: m.flambeaux,
         lumieres: m.lumieres,
         cotisations: c.total,
-        payees: c.payees,
+        payees: payeesRegion,
         nbVersements: v.nb,
-        taux: c.total > 0 ? Math.round((c.payees / c.total) * 1000) / 10 : 0,
-        montantAttendu: montant,
+        taux: c.total > 0 ? Math.round((payeesRegion / c.total) * 1000) / 10 : 0,
+        montantAttendu: c.montantAttendu,
         montantPercu: montant,
       };
     });
@@ -301,7 +325,7 @@ class DashboardService {
         montantPercu: 0,
       };
       cur.total += row._count._all;
-      if (row.statut === 'PAYE') cur.payees += row._count._all;
+      if (row.statut === 'PAYE' || row.statut === 'PARTIEL') cur.payees += row._count._all;
       cur.montantAttendu += Number(row._sum.montant || 0);
       cur.montantPercu += Number(row._sum.montantPaye || 0);
       cotAct.set(row.activiteId, cur);
@@ -323,7 +347,7 @@ class DashboardService {
         payees: c.payees,
         nbVersements: v.nb,
         taux: c.total > 0 ? Math.round((c.payees / c.total) * 1000) / 10 : 0,
-        montantAttendu: montant,
+        montantAttendu: c.montantAttendu,
         montantPercu: montant,
       };
     });
@@ -344,7 +368,7 @@ class DashboardService {
         if (row.districtId == null) continue;
         const cur = cotDist.get(row.districtId) || { total: 0, payees: 0 };
         cur.total += row._count._all;
-        if (row.statut === 'PAYE') cur.payees += row._count._all;
+        if (row.statut === 'PAYE' || row.statut === 'PARTIEL') cur.payees += row._count._all;
         cotDist.set(row.districtId, cur);
       }
       parDistrict = districts.map((d) => {
@@ -365,7 +389,7 @@ class DashboardService {
     }
 
     const tauxPaiement =
-      totalCotisations > 0 ? Math.round((payees / totalCotisations) * 1000) / 10 : 0;
+      totalCotisations > 0 ? Math.round((recues / totalCotisations) * 1000) / 10 : 0;
 
     return {
       membres: {
@@ -379,7 +403,8 @@ class DashboardService {
       },
       cotisations: {
         total: totalCotisations,
-        payees,
+        payees: recues,
+        soldees: payees,
         partielles,
         enAttente,
         nbVersements,
@@ -396,8 +421,21 @@ class DashboardService {
         ...m,
         photoUrl: m.isSuperAdmin ? null : absolutizePhotoUrl(m.photoUrl),
       })),
-      // Dernières cotisations : chargées à la demande (endpoint secondaire) — omises ici pour accélérer
-      dernieresCotisations: [],
+      derniersVersements: (derniersVersements || []).map((v) => ({
+        id: v.id,
+        montant: Number(v.montant || 0),
+        provider: v.provider || v.modePaiement,
+        datePaiement: v.datePaiement,
+        referenceExterne: v.referenceExterne,
+        idPaiement: v.cotisation?.idPaiement || null,
+        statut: v.cotisation?.statut || null,
+        activite: v.cotisation?.activite?.nom || null,
+        membre: v.cotisation?.membre
+          ? `${v.cotisation.membre.prenom || ''} ${v.cotisation.membre.nom || ''}`.trim()
+          : null,
+        idMembre: v.cotisation?.membre?.idMembre || null,
+        region: v.cotisation?.region?.nom || null,
+      })),
     };
   }
 
@@ -429,7 +467,8 @@ class DashboardService {
     summary.addRow(['Membres validés (total)', stats.membres.total]);
     summary.addRow(['Inscriptions en attente', stats.membres.enAttente]);
     summary.addRow(['Cotisations totales', stats.cotisations.total]);
-    summary.addRow(['Payées', stats.cotisations.payees]);
+    summary.addRow(['Encaissées (payées + partielles)', stats.cotisations.payees]);
+    summary.addRow(['Versements', stats.cotisations.nbVersements]);
     summary.addRow(['Partielles', stats.cotisations.partielles]);
     summary.addRow(['En attente', stats.cotisations.enAttente]);
     summary.addRow(['Taux de paiement (%)', stats.cotisations.tauxPaiement]);

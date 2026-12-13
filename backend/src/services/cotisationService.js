@@ -783,7 +783,12 @@ class CotisationService {
       }
 
       const byOrder = await prisma.cotisation.findFirst({
-        where: { notes: { contains: `"orangeOrderId":"${idPaiement}"` } },
+        where: {
+          OR: [
+            { notes: { contains: `"orangeOrderId":"${idPaiement}"` } },
+            { notes: { contains: idPaiement } },
+          ],
+        },
       });
       if (byOrder) return byOrder;
     }
@@ -791,6 +796,12 @@ class CotisationService {
     if (referenceExterne) {
       const byRef = await prisma.cotisation.findFirst({ where: { referenceExterne } });
       if (byRef) return byRef;
+
+      const byVersement = await prisma.versement.findFirst({
+        where: { referenceExterne: String(referenceExterne) },
+        include: { cotisation: true },
+      });
+      if (byVersement?.cotisation) return byVersement.cotisation;
 
       const byNotes = await prisma.cotisation.findFirst({
         where: { notes: { contains: String(referenceExterne) } },

@@ -18,6 +18,7 @@ import MemberAvatar from '../../components/MemberAvatar';
 import api from '../../api/client';
 import { paths, adminMembreProfilPath } from '../../config/env';
 import { titreNom, gradeNom } from '../../utils/roleDisplay';
+import { formatDateHeure, moyenPaiement } from '../../utils/paiement';
 import './AdminDashboard.css';
 import './AdminMembreProfil.css';
 
@@ -266,7 +267,7 @@ export default function AdminDashboardPage() {
                 <small> FCFA</small>
               </div>
               <div className="kpi-foot ok">
-                Cotisations perçues
+                Versements Orange Money / Wave / manuel
                 {montantAttendu > 0
                   ? ` · attendu ${montantAttendu.toLocaleString('fr-FR')} F`
                   : ''}
@@ -307,15 +308,16 @@ export default function AdminDashboardPage() {
 
             <div className="dash-card kpi-card">
               <div className="kpi-head">
-                <span>Cotisations payées</span>
+                <span>Versements reçus</span>
                 <Sparkline points={sparkMembres} color={COLORS.primary} />
               </div>
               <div className="kpi-value">
-                {(stats.cotisations?.payees ?? 0).toLocaleString('fr-FR')}
+                {(stats.cotisations?.nbVersements ?? 0).toLocaleString('fr-FR')}
               </div>
               <div className="kpi-foot">
-                {(stats.cotisations?.nbVersements ?? 0).toLocaleString('fr-FR')} versement
-                {(stats.cotisations?.nbVersements ?? 0) > 1 ? 's' : ''} · taux{' '}
+                {(stats.cotisations?.payees ?? 0).toLocaleString('fr-FR')} cotisation
+                {(stats.cotisations?.payees ?? 0) > 1 ? 's' : ''} encaissée
+                {(stats.cotisations?.payees ?? 0) > 1 ? 's' : ''} · taux{' '}
                 {(stats.cotisations?.tauxPaiement ?? 0).toLocaleString('fr-FR')} %
               </div>
             </div>
@@ -441,6 +443,54 @@ export default function AdminDashboardPage() {
                   <strong>{(stats.membres.flambeaux ?? 0).toLocaleString('fr-FR')}</strong>
                 </li>
               </ul>
+            </div>
+          </div>
+
+          <div className="dash-card table-card">
+            <div className="card-head">
+              <div>
+                <h2>Derniers versements</h2>
+                <p>Paiements Orange Money, Wave et saisie manuelle</p>
+              </div>
+              <Link to={paths.adminCotisations} className="dash-btn ghost">
+                Voir tout
+              </Link>
+            </div>
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Membre</th>
+                    <th>Activité</th>
+                    <th>Moyen</th>
+                    <th>Montant</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(stats.derniersVersements || []).map((v) => (
+                    <tr key={v.id}>
+                      <td>{formatDateHeure(v.datePaiement) || '—'}</td>
+                      <td>
+                        <strong>{v.membre || '—'}</strong>
+                        <em className="dash-sub">{v.idMembre || v.idPaiement || ''}</em>
+                      </td>
+                      <td>{v.activite || '—'}</td>
+                      <td>{moyenPaiement(v)}</td>
+                      <td>
+                        {Number(v.montant || 0).toLocaleString('fr-FR')} FCFA
+                      </td>
+                    </tr>
+                  ))}
+                  {!stats.derniersVersements?.length && (
+                    <tr>
+                      <td colSpan={5} className="muted">
+                        Aucun versement confirmé pour le moment
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
 

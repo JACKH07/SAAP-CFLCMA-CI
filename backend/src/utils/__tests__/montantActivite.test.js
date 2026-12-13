@@ -1,5 +1,6 @@
 const {
   FRAIS_PAIEMENT_FCFA,
+  FRAIS_PARTAGE_FCFA,
   montantCible,
   restantDu,
   assertMontantVersement,

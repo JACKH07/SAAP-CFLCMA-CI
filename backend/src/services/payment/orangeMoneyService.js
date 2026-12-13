@@ -228,14 +228,16 @@ class OrangeMoneyService {
   }
 
   parseWebhook(body = {}) {
+    const orderId = body.order_id || body.orderId || null;
     return {
       provider: 'ORANGE',
-      idPaiement: body.order_id || body.orderId || body.idPaiement || null,
+      idPaiement: body.idPaiement || orderId,
       referenceExterne:
         body.txnid ||
         body.notif_token ||
         body.referenceExterne ||
         body.pay_token ||
+        orderId ||
         null,
       status: mapOrangeStatus(body.status || body.payment_status),
       amount: body.amount != null ? Number(body.amount) : null,

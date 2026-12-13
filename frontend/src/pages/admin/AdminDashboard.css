@@ -57,6 +57,14 @@
   color: #1c7c38;
 }
 
+.dash-sub {
+  display: block;
+  font-style: normal;
+  font-size: 0.78rem;
+  color: #64748b;
+  font-weight: 500;
+}
+
 .dash-card {
   background: #fff;
   border: 1px solid #e8edf3;

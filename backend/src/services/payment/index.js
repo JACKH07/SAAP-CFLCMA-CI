@@ -158,6 +158,7 @@ module.exports = {
   checkStatus,
   parseWebhook,
   verifyWebhook,
+  sendPayout,
   orangeMoneyService,
   waveService,
 };
