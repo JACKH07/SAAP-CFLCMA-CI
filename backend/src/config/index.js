@@ -125,7 +125,7 @@ module.exports = {
     /** 0 = désactivé. Minimum effectif 5 s. */
     statusPollIntervalMs: parseInt(process.env.PAYMENT_STATUS_POLL_MS || '20000', 10),
     statusPollMaxAgeMs: parseInt(
-      process.env.PAYMENT_STATUS_POLL_MAX_AGE_MS || `${24 * 60 * 60 * 1000}`,
+      process.env.PAYMENT_STATUS_POLL_MAX_AGE_MS || `${90 * 24 * 60 * 60 * 1000}`,
       10
     ),
     statusPollBatchSize: parseInt(process.env.PAYMENT_STATUS_POLL_BATCH || '20', 10),

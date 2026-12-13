@@ -60,6 +60,8 @@ function buildStatusCheckPayload(cotisation) {
     orderId: notes.orangeOrderId || cotisation.idPaiement,
     payToken: notes.payToken || cotisation.referenceExterne,
     amount: notes.chargedAmount != null ? notes.chargedAmount : notes.pendingAmount,
+    pendingAmount: notes.pendingAmount,
+    chargedAmount: notes.chargedAmount,
   };
 }
 

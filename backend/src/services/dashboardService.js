@@ -7,6 +7,11 @@ const { absolutizePhotoUrl } = require('../utils/uploads');
 const STATS_CACHE_TTL_MS = 20_000;
 const statsCache = new Map();
 
+function money(value) {
+  const n = Number(value == null ? 0 : value);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function cacheKey(filters = {}) {
   return `${filters.regionId || ''}:${filters.activiteId || ''}`;
 }
@@ -222,16 +227,14 @@ class DashboardService {
       if (row.statut === 'PAYE') payees += n;
       else if (row.statut === 'PARTIEL') partielles += n;
       else if (row.statut === 'EN_ATTENTE') enAttente += n;
-      montantAttendu += Number(row._sum.montant || 0);
-      montantPercu += Number(row._sum.montantPaye || 0);
+      montantAttendu += money(row._sum.montant);
+      montantPercu += money(row._sum.montantPaye);
     }
 
     const recues = payees + partielles;
     const nbVersements = Number(versementAgg?._count?._all || 0);
-    const montantVersements = Number(versementAgg?._sum?.montant || 0);
-    if (nbVersements > 0) {
-      montantPercu = montantVersements;
-    }
+    const montantVersements = money(versementAgg?._sum?.montant);
+    montantPercu = Math.max(montantPercu, montantVersements);
 
     const versementsParActivite = new Map();
     const versementsParRegion = new Map();

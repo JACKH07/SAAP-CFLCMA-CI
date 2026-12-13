@@ -83,7 +83,10 @@ async function handleProviderWebhook(provider, req, res) {
 }
 
 exports.webhookOrange = asyncHandler(async (req, res) => {
-  const parsed = paymentGateway.parseWebhook('ORANGE', req.body || {});
+  const parsed = paymentGateway.parseWebhook('ORANGE', {
+    ...(req.query || {}),
+    ...(req.body || {}),
+  });
   try {
     const data = await cotisationService.confirmWebhook({
       idPaiement: parsed.idPaiement,

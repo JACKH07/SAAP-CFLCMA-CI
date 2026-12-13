@@ -836,7 +836,7 @@ class CotisationService {
     }
 
     return this.confirmWebhook({
-      idPaiement,
+      idPaiement: cotisation.idPaiement,
       referenceExterne: cotisation.referenceExterne,
       status: result.status,
       amount: notes.pendingAmount,
@@ -855,8 +855,8 @@ class CotisationService {
     const rows = await prisma.cotisation.findMany({
       where: {
         modePaiement: 'MOBILE_MONEY',
-        notes: { not: null },
-        updatedAt: { gte: since },
+        notes: { contains: 'pendingAmount' },
+        OR: [{ updatedAt: { gte: since } }, { statut: { in: ['EN_ATTENTE', 'PARTIEL'] } }],
       },
       orderBy: { updatedAt: 'asc' },
       take,

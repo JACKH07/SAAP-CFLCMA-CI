@@ -185,62 +185,98 @@ class OrangeMoneyService {
   /**
    * Vérifie le statut auprès d’Orange (order_id + amount + pay_token).
    */
-  async checkStatus({ orderId, payToken, amount }) {
-    if (!orderId || !payToken || amount == null) {
+  async checkStatus({ orderId, payToken, amount, pendingAmount, chargedAmount }) {
+    if (!orderId || !payToken) {
       throw new AppError(
-        'Vérification Orange Money incomplète (order_id, amount, pay_token requis)',
+        'Vérification Orange Money incomplète (order_id, pay_token requis)',
+        400
+      );
+    }
+
+    const amounts = [...new Set(
+      [chargedAmount, amount, pendingAmount]
+        .map((value) => Number(value))
+        .filter((value) => Number.isFinite(value) && value > 0)
+    )];
+    if (!amounts.length) {
+      throw new AppError(
+        'Vérification Orange Money incomplète (amount requis)',
         400
       );
     }
 
     const { accessToken } = await this.getAccessToken();
     const url = `${this.webpayBaseUrl()}/transactionstatus`;
+    let lastError = '';
+    let lastData = {};
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        order_id: orderId,
-        amount: Number(amount),
-        pay_token: payToken,
-      }),
-    });
-
-    if (!res.ok) {
+    for (const amt of amounts) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          order_id: orderId,
+          amount: amt,
+          pay_token: payToken,
+        }),
+      });
       const text = await res.text().catch(() => '');
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { message: text };
+      }
+      lastData = data;
+      if (!res.ok) {
+        lastError = `${res.status} ${text}`.trim();
+        continue;
+      }
+      const status = mapOrangeStatus(data.status || data.payment_status);
+      if (status !== 'PENDING' || amounts.length === 1) {
+        return { provider: 'ORANGE', status, raw: data };
+      }
+    }
+
+    if (lastError && !lastData.status && !lastData.payment_status) {
       throw new AppError(
-        `Impossible de vérifier le statut Orange Money (${res.status}) ${text}`.trim(),
+        `Impossible de vérifier le statut Orange Money ${lastError}`.trim(),
         502,
         'PROVIDER_UNAVAILABLE'
       );
     }
 
-    const data = await res.json();
     return {
       provider: 'ORANGE',
-      status: mapOrangeStatus(data.status || data.payment_status),
-      raw: data,
+      status: mapOrangeStatus(lastData.status || lastData.payment_status),
+      raw: lastData,
     };
   }
 
   parseWebhook(body = {}) {
-    const orderId = body.order_id || body.orderId || null;
+    const nested = body.data && typeof body.data === 'object' ? body.data : {};
+    const orderId = body.order_id || body.orderId || nested.order_id || nested.orderId || null;
+    const amountRaw = body.amount ?? nested.amount;
+    const amount = amountRaw != null ? Number(String(amountRaw).replace(/\s/g, '').replace(',', '.')) : null;
     return {
       provider: 'ORANGE',
-      idPaiement: body.idPaiement || orderId,
+      idPaiement: body.idPaiement || nested.idPaiement || orderId,
       referenceExterne:
         body.txnid ||
+        nested.txnid ||
         body.notif_token ||
+        nested.notif_token ||
         body.referenceExterne ||
         body.pay_token ||
+        nested.pay_token ||
         orderId ||
         null,
-      status: mapOrangeStatus(body.status || body.payment_status),
-      amount: body.amount != null ? Number(body.amount) : null,
+      status: mapOrangeStatus(body.status || body.payment_status || nested.status || nested.payment_status),
+      amount: Number.isFinite(amount) ? amount : null,
       raw: body,
     };
   }
