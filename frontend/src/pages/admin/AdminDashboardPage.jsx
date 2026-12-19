@@ -199,8 +199,6 @@ export default function AdminDashboardPage() {
 
   const montantTotalPercu = Number(stats?.cotisations?.montantPercu || 0);
   const montantAttendu = Number(stats?.cotisations?.montantAttendu || 0);
-  const nbEchouees = Number(stats?.cotisations?.echouees || 0);
-  const montantEchoue = Number(stats?.cotisations?.montantEchoue || 0);
 
   return (
     <AdminShell title="Tableaux de bord" crumbs={['Tableaux de bord']}>
@@ -274,15 +272,6 @@ export default function AdminDashboardPage() {
                   ? ` · attendu ${montantAttendu.toLocaleString('fr-FR')} F`
                   : ''}
               </div>
-              {nbEchouees > 0 && (
-                <div
-                  className="kpi-foot"
-                  title="Tentatives de paiement échouées ou annulées : aucun montant encaissé"
-                >
-                  {nbEchouees.toLocaleString('fr-FR')} tentative{nbEchouees > 1 ? 's' : ''} échouée
-                  {nbEchouees > 1 ? 's' : ''} ({montantEchoue.toLocaleString('fr-FR')} F non encaissés)
-                </div>
-              )}
             </div>
 
             <div className="dash-card kpi-card">
