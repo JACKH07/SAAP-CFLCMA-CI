@@ -198,7 +198,6 @@ export default function AdminDashboardPage() {
     (stats?.membres.flambeaux ?? 0) + (stats?.membres.lumieres ?? 0) || stats?.membres.total || 0;
 
   const montantTotalPercu = Number(stats?.cotisations?.montantPercu || 0);
-  const montantAttendu = Number(stats?.cotisations?.montantAttendu || 0);
 
   return (
     <AdminShell title="Tableaux de bord" crumbs={['Tableaux de bord']}>
@@ -265,12 +264,6 @@ export default function AdminDashboardPage() {
               <div className="kpi-value kpi-value--money">
                 {montantTotalPercu.toLocaleString('fr-FR')}
                 <small> FCFA</small>
-              </div>
-              <div className="kpi-foot ok">
-                Versements Orange Money / Wave / manuel
-                {montantAttendu > 0
-                  ? ` · attendu ${montantAttendu.toLocaleString('fr-FR')} F`
-                  : ''}
               </div>
             </div>
 
