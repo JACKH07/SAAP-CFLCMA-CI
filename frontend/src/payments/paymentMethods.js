@@ -19,7 +19,8 @@ export const PAYMENT_METHODS = [
     logo: '/wave.png',
     logoBg: '#1BA7FF',
     accent: '#1BA7FF',
-    enabled: true,
+    // Désactivé : affiché mais non cliquable (paiements Wave suspendus).
+    enabled: false,
   },
   // Prêt pour plus tard :
   // {

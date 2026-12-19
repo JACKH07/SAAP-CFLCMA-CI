@@ -219,15 +219,24 @@ class DashboardService {
     let payees = 0;
     let partielles = 0;
     let enAttente = 0;
+    let echouees = 0;
     let montantAttendu = 0;
+    let montantEchoue = 0;
     let montantPercu = 0;
     for (const row of cotStatut) {
       const n = row._count._all;
-      totalCotisations += n;
+      // Les tentatives échouées ne comptent ni dans le total ni dans le taux.
+      if (row.statut !== 'ECHOUE') totalCotisations += n;
       if (row.statut === 'PAYE') payees += n;
       else if (row.statut === 'PARTIEL') partielles += n;
       else if (row.statut === 'EN_ATTENTE') enAttente += n;
-      montantAttendu += money(row._sum.montant);
+      // Une tentative échouée (rien encaissé) n'est pas un montant attendu.
+      if (row.statut === 'ECHOUE') {
+        echouees += n;
+        montantEchoue += money(row._sum.montant);
+      } else {
+        montantAttendu += money(row._sum.montant);
+      }
       montantPercu += money(row._sum.montantPaye);
     }
 
@@ -284,9 +293,9 @@ class DashboardService {
         montantAttendu: 0,
         montantPercu: 0,
       };
-      cur.total += row._count._all;
+      if (row.statut !== 'ECHOUE') cur.total += row._count._all;
       if (row.statut === 'PAYE' || row.statut === 'PARTIEL') cur.payees += row._count._all;
-      cur.montantAttendu += Number(row._sum.montant || 0);
+      if (row.statut !== 'ECHOUE') cur.montantAttendu += Number(row._sum.montant || 0);
       cur.montantPercu += Number(row._sum.montantPaye || 0);
       cotReg.set(row.regionId, cur);
     }
@@ -327,9 +336,9 @@ class DashboardService {
         montantAttendu: 0,
         montantPercu: 0,
       };
-      cur.total += row._count._all;
+      if (row.statut !== 'ECHOUE') cur.total += row._count._all;
       if (row.statut === 'PAYE' || row.statut === 'PARTIEL') cur.payees += row._count._all;
-      cur.montantAttendu += Number(row._sum.montant || 0);
+      if (row.statut !== 'ECHOUE') cur.montantAttendu += Number(row._sum.montant || 0);
       cur.montantPercu += Number(row._sum.montantPaye || 0);
       cotAct.set(row.activiteId, cur);
     }
@@ -370,7 +379,7 @@ class DashboardService {
       for (const row of cotParDistrict) {
         if (row.districtId == null) continue;
         const cur = cotDist.get(row.districtId) || { total: 0, payees: 0 };
-        cur.total += row._count._all;
+        if (row.statut !== 'ECHOUE') cur.total += row._count._all;
         if (row.statut === 'PAYE' || row.statut === 'PARTIEL') cur.payees += row._count._all;
         cotDist.set(row.districtId, cur);
       }
@@ -410,6 +419,8 @@ class DashboardService {
         soldees: payees,
         partielles,
         enAttente,
+        echouees,
+        montantEchoue,
         nbVersements,
         tauxPaiement,
         montantAttendu,
@@ -469,13 +480,15 @@ class DashboardService {
     summary.addRow(['Lumières (Femmes)', stats.membres.lumieres ?? 0]);
     summary.addRow(['Membres validés (total)', stats.membres.total]);
     summary.addRow(['Inscriptions en attente', stats.membres.enAttente]);
-    summary.addRow(['Cotisations totales', stats.cotisations.total]);
+    summary.addRow(['Cotisations (hors paiements échoués)', stats.cotisations.total]);
     summary.addRow(['Encaissées (payées + partielles)', stats.cotisations.payees]);
     summary.addRow(['Versements', stats.cotisations.nbVersements]);
     summary.addRow(['Partielles', stats.cotisations.partielles]);
     summary.addRow(['En attente', stats.cotisations.enAttente]);
     summary.addRow(['Taux de paiement (%)', stats.cotisations.tauxPaiement]);
     summary.addRow(['Montant attendu', stats.cotisations.montantAttendu]);
+    summary.addRow(['Paiements échoués (non encaissés)', stats.cotisations.echouees]);
+    summary.addRow(['Montant des paiements échoués', stats.cotisations.montantEchoue]);
     summary.addRow(['Montant perçu', stats.cotisations.montantPercu]);
 
     const regionSheet = workbook.addWorksheet('Par région');

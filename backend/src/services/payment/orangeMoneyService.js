@@ -262,8 +262,23 @@ class OrangeMoneyService {
     const orderId = body.order_id || body.orderId || nested.order_id || nested.orderId || null;
     const amountRaw = body.amount ?? nested.amount;
     const amount = amountRaw != null ? Number(String(amountRaw).replace(/\s/g, '').replace(',', '.')) : null;
+    // Notification WebPay officielle : { status, notif_token, txnid } (sans order_id).
+    // On garde tous les identifiants pour retrouver la tentative concernée.
+    const identifiers = [
+      orderId,
+      body.notif_token,
+      nested.notif_token,
+      body.pay_token,
+      nested.pay_token,
+      body.txnid,
+      nested.txnid,
+      body.referenceExterne,
+    ]
+      .filter(Boolean)
+      .map(String);
     return {
       provider: 'ORANGE',
+      identifiers: [...new Set(identifiers)],
       idPaiement: body.idPaiement || nested.idPaiement || orderId,
       referenceExterne:
         body.txnid ||

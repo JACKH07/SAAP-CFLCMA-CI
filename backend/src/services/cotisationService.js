@@ -6,9 +6,14 @@ const paymentGateway = require('./payment');
 const dashboardService = require('./dashboardService');
 const {
   canPollProviderStatus,
-  buildStatusCheckPayload,
+  canPollAttempt,
+  buildAttemptStatusPayload,
+  getPendingAttempts,
+  serializeAttempts,
+  findAttempt,
   isTerminalPaymentStatus,
   SUCCESS_STATUSES,
+  FAILED_STATUSES,
 } = require('./payment/pendingStatus');
 const {
   resolveVersementIncrement,
@@ -44,18 +49,6 @@ const MEMBRE_ACCESS_INCLUDE = {
   role: { select: { nom: true, niveauHierarchique: true } },
   titre: { select: { nom: true, niveauHierarchique: true } },
 };
-
-function parsePaymentNotes(notes) {
-  if (!notes) return {};
-  try {
-    const parsed = JSON.parse(notes);
-    if (parsed && typeof parsed === 'object') return parsed;
-  } catch {
-    // ancien format pending:1234
-  }
-  const match = String(notes).match(/^pending:(\d+(?:\.\d+)?)$/);
-  return match ? { pendingAmount: Number(match[1]) } : {};
-}
 
 function clipReference(value) {
   if (!value) return null;
@@ -244,7 +237,8 @@ class CotisationService {
             : extra.fallbackStatut || 'EN_ATTENTE',
       datePaiement: total > 0 ? extra.datePaiement || new Date() : null,
     };
-    if (extra.clearPendingNotes) data.notes = null;
+    if (extra.notes !== undefined) data.notes = extra.notes;
+    else if (extra.clearPendingNotes) data.notes = null;
     if (extra.provider) data.provider = extra.provider;
     if (extra.modePaiement) data.modePaiement = extra.modePaiement;
     if (extra.referenceExterne) {
@@ -276,6 +270,7 @@ class CotisationService {
       if (existing) {
         return this.refreshCotisationTotals(cotisation.id, {
           clearPendingNotes: payload.clearPendingNotes !== false,
+          notes: payload.notes,
           provider: payload.provider,
           modePaiement: payload.modePaiement,
           referenceExterne: payload.referenceExterne,
@@ -299,6 +294,7 @@ class CotisationService {
       if (err.code === 'P2002') {
         return this.refreshCotisationTotals(cotisation.id, {
           clearPendingNotes: payload.clearPendingNotes !== false,
+          notes: payload.notes,
         });
       }
       throw err;
@@ -306,6 +302,7 @@ class CotisationService {
 
     return this.refreshCotisationTotals(cotisation.id, {
       clearPendingNotes: payload.clearPendingNotes !== false,
+      notes: payload.notes,
       provider: payload.provider,
       modePaiement: payload.modePaiement,
       referenceExterne: payload.referenceExterne,
@@ -542,6 +539,13 @@ class CotisationService {
     }
 
     const providerKey = paymentGateway.normalizeProvider(provider);
+    if (providerKey === 'WAVE' && !config.wave?.enabled) {
+      throw new AppError(
+        'Le paiement Wave est momentanément indisponible. Utilisez Orange Money.',
+        400,
+        'PROVIDER_UNAVAILABLE'
+      );
+    }
     const { cotisation: existing, idPaiement } = await findCotisationForActivite(membre, activite);
     let cotisation = existing;
     assertMontantVersement(activite, cotisation?.montantPaye || 0, payAmount);
@@ -612,10 +616,16 @@ class CotisationService {
         notifUrl,
       });
     } catch (err) {
+      const stillPending = getPendingAttempts(cotisation).length > 0;
       await prisma.cotisation.update({
         where: { id: cotisation.id },
         data: {
-          statut: dejaPaye > 0 ? this.computeStatut(cotisation.montant, dejaPaye) : 'ECHOUE',
+          statut:
+            dejaPaye > 0
+              ? this.computeStatut(cotisation.montant, dejaPaye)
+              : stillPending
+                ? 'EN_ATTENTE'
+                : 'ECHOUE',
           provider: providerKey,
           modePaiement: 'MOBILE_MONEY',
         },
@@ -627,15 +637,19 @@ class CotisationService {
     const referenceExterne = clipReference(
       providerResult.referenceExterne || `MM-${Date.now()}-${cotisation.id}`
     );
-    const pendingNotes = JSON.stringify({
+    const newAttempt = {
+      provider: providerKey,
+      orderId: orangeOrderId,
+      payToken: providerResult.payToken || null,
+      notifToken: providerResult.notifToken || null,
+      sessionId: providerKey === 'WAVE' ? providerResult.referenceExterne || null : null,
+      referenceExterne,
       pendingAmount: payAmount,
       frais: FRAIS_PAIEMENT_FCFA,
       chargedAmount,
-      orangeOrderId,
-      payToken: providerResult.payToken || null,
-      notifToken: providerResult.notifToken || null,
       paymentUrl: providerResult.paymentUrl || null,
-    });
+      createdAt: new Date().toISOString(),
+    };
 
     const include = this.cotisationDetailInclude();
 
@@ -646,6 +660,7 @@ class CotisationService {
         provider: providerKey,
         referenceExterne,
         orderId: orangeOrderId,
+        notes: serializeAttempts(getPendingAttempts(cotisation)),
       });
 
       await auditService.log({
@@ -715,7 +730,11 @@ class CotisationService {
       );
     }
 
-    // PENDING — en attente webhook / confirmation opérateur
+    // PENDING — en attente webhook / confirmation opérateur.
+    // Les tentatives précédentes restent suivies : un membre qui relance le
+    // paiement ne doit pas perdre une tentative payée entre-temps.
+    const fresh = await prisma.cotisation.findUnique({ where: { id: cotisation.id } });
+    const pendingNotes = serializeAttempts([...getPendingAttempts(fresh), newAttempt]);
     cotisation = await prisma.cotisation.update({
       where: { id: cotisation.id },
       data: {
@@ -736,6 +755,7 @@ class CotisationService {
       details: {
         provider: providerKey,
         phone,
+        orderId: orangeOrderId,
         referenceExterne,
         montant: payAmount,
         frais: FRAIS_PAIEMENT_FCFA,
@@ -765,7 +785,7 @@ class CotisationService {
     };
   }
 
-  async findForWebhook({ idPaiement, referenceExterne }) {
+  async findForWebhook({ idPaiement, referenceExterne, identifiers = [] }) {
     if (idPaiement) {
       const exact = await prisma.cotisation.findUnique({ where: { idPaiement } });
       if (exact) return exact;
@@ -781,39 +801,83 @@ class CotisationService {
         const byPrefix = await prisma.cotisation.findUnique({ where: { idPaiement: resolved } });
         if (byPrefix) return byPrefix;
       }
-
-      const byOrder = await prisma.cotisation.findFirst({
-        where: {
-          OR: [
-            { notes: { contains: `"orangeOrderId":"${idPaiement}"` } },
-            { notes: { contains: idPaiement } },
-          ],
-        },
-      });
-      if (byOrder) return byOrder;
     }
 
-    if (referenceExterne) {
-      const byRef = await prisma.cotisation.findFirst({ where: { referenceExterne } });
+    // order_id, notif_token, pay_token, txnid… : chacun peut identifier la tentative.
+    const refs = [...new Set([idPaiement, referenceExterne, ...identifiers].filter(Boolean).map(String))];
+    for (const ref of refs) {
+      const byNotes = await prisma.cotisation.findFirst({
+        where: { notes: { contains: `"${ref}"` } },
+      });
+      if (byNotes) return byNotes;
+    }
+
+    for (const ref of refs) {
+      const byRef = await prisma.cotisation.findFirst({ where: { referenceExterne: ref } });
       if (byRef) return byRef;
 
       const byVersement = await prisma.versement.findFirst({
-        where: { referenceExterne: String(referenceExterne) },
+        where: { referenceExterne: ref },
         include: { cotisation: true },
       });
       if (byVersement?.cotisation) return byVersement.cotisation;
-
-      const byNotes = await prisma.cotisation.findFirst({
-        where: { notes: { contains: String(referenceExterne) } },
-      });
-      if (byNotes) return byNotes;
     }
 
     return null;
   }
 
   /**
-   * Après retour WebPay : interroge transactionstatus puis confirme.
+   * Applique le statut final d’UNE tentative (webhook ou contrôle de statut).
+   * Seule la tentative concernée est retirée : les autres restent suivies.
+   */
+  async applyAttemptOutcome(cotisationId, attempt, { status, referenceExterne, provider }) {
+    const statusUp = String(status || '').toUpperCase();
+    const current = await prisma.cotisation.findUnique({ where: { id: cotisationId } });
+    if (!current) return null;
+
+    const attempts = getPendingAttempts(current);
+    const target = findAttempt(attempts, [
+      attempt.orderId,
+      attempt.payToken,
+      attempt.notifToken,
+      attempt.sessionId,
+    ]);
+    const remaining = attempts.filter((a) => a !== target);
+    const notes = serializeAttempts(remaining);
+
+    if (SUCCESS_STATUSES.has(statusUp)) {
+      return this.addVersement(current, {
+        montant: attempt.pendingAmount,
+        modePaiement: 'MOBILE_MONEY',
+        provider: attempt.provider || provider || current.provider,
+        referenceExterne: referenceExterne || attempt.referenceExterne || attempt.payToken || attempt.orderId,
+        orderId: attempt.orderId,
+        notes,
+      });
+    }
+
+    if (FAILED_STATUSES.has(statusUp)) {
+      const dejaPaye = Number(current.montantPaye || 0);
+      return prisma.cotisation.update({
+        where: { id: current.id },
+        data: {
+          statut:
+            dejaPaye > 0
+              ? this.computeStatut(current.montant, dejaPaye)
+              : remaining.length
+                ? 'EN_ATTENTE'
+                : 'ECHOUE',
+          notes,
+        },
+        include: this.cotisationDetailInclude(),
+      });
+    }
+
+    return current;
+  }
+
+  /**
+   * Après retour WebPay : interroge transactionstatus pour chaque tentative en attente.
    */
   async verifyMobileMoney(idPaiement, acteur) {
     let cotisation = await prisma.cotisation.findUnique({ where: { idPaiement } });
@@ -827,40 +891,77 @@ class CotisationService {
       throw new AppError('Vous ne pouvez vérifier que votre propre paiement', 403);
     }
 
-    const notes = parsePaymentNotes(cotisation.notes);
-    if (cotisation.statut === 'PAYE' && notes.pendingAmount == null) return cotisation;
+    const attempts = getPendingAttempts(cotisation).filter((a) =>
+      canPollAttempt({ ...a, provider: a.provider || cotisation.provider })
+    );
+    if (!attempts.length) return cotisation;
 
-    const result = await paymentGateway.checkStatus(buildStatusCheckPayload(cotisation));
-    if (!isTerminalPaymentStatus(result.status)) {
-      return cotisation;
+    let changed = false;
+    let firstError = null;
+    let checkedOk = 0;
+    for (const attempt of attempts) {
+      const att = { ...attempt, provider: attempt.provider || cotisation.provider || 'ORANGE' };
+      let result;
+      try {
+        result = await paymentGateway.checkStatus(buildAttemptStatusPayload(att));
+        checkedOk += 1;
+      } catch (err) {
+        firstError = firstError || err;
+        continue;
+      }
+      if (!isTerminalPaymentStatus(result.status)) continue;
+
+      await this.applyAttemptOutcome(cotisation.id, att, {
+        status: result.status,
+        provider: att.provider,
+      });
+      await auditService.log({
+        action: 'STATUT_MOBILE_MONEY_VERIFIE',
+        entite: 'Cotisation',
+        entiteId: cotisation.id,
+        details: {
+          status: String(result.status).toUpperCase(),
+          orderId: att.orderId,
+          amount: att.pendingAmount,
+          provider: att.provider,
+          idPaiement: cotisation.idPaiement,
+        },
+      });
+      changed = true;
     }
 
-    return this.confirmWebhook({
-      idPaiement: cotisation.idPaiement,
-      referenceExterne: cotisation.referenceExterne,
-      status: result.status,
-      amount: notes.pendingAmount,
-      provider: cotisation.provider || 'ORANGE',
+    if (!checkedOk && firstError) throw firstError;
+    if (!changed) return cotisation;
+
+    dashboardService.invalidateStatsCache();
+    return prisma.cotisation.findUnique({
+      where: { id: cotisation.id },
+      include: this.cotisationDetailInclude(),
     });
   }
 
   /**
    * Interroge Orange/Wave pour les cotisations encore en attente.
+   * Parcours tournant (curseur sur l’id) : des tentatives abandonnées qui restent
+   * « en attente » chez l’opérateur ne bloquent pas la vérification des suivantes.
    */
   async syncPendingMobileMoney({ maxAgeMs, batchSize } = {}) {
     const maxAge = maxAgeMs ?? config.payment.statusPollMaxAgeMs;
     const take = batchSize ?? config.payment.statusPollBatchSize;
     const since = new Date(Date.now() - maxAge);
+    const cursor = this._pollCursor || 0;
 
     const rows = await prisma.cotisation.findMany({
       where: {
+        id: { gt: cursor },
         modePaiement: 'MOBILE_MONEY',
         notes: { contains: 'pendingAmount' },
         OR: [{ updatedAt: { gte: since } }, { statut: { in: ['EN_ATTENTE', 'PARTIEL'] } }],
       },
-      orderBy: { updatedAt: 'asc' },
+      orderBy: { id: 'asc' },
       take,
     });
+    this._pollCursor = rows.length < take ? 0 : rows[rows.length - 1].id;
 
     let checked = 0;
     let updated = 0;
@@ -872,7 +973,8 @@ class CotisationService {
         const after = await this.verifyMobileMoney(row.idPaiement);
         if (
           after.statut !== row.statut ||
-          Number(after.montantPaye) !== Number(row.montantPaye)
+          Number(after.montantPaye) !== Number(row.montantPaye) ||
+          after.notes !== row.notes
         ) {
           updated += 1;
         }
@@ -886,56 +988,45 @@ class CotisationService {
 
   /**
    * Confirmation webhook mobile money.
+   * La notification ne s’applique qu’à la tentative qu’elle identifie
+   * (order_id / notif_token / pay_token…). Une notification qui ne correspond à
+   * aucune tentative en attente est ignorée : le contrôle de statut s’en charge.
    */
-  async confirmWebhook({ idPaiement, referenceExterne, status, amount, provider }) {
-    let cotisation = await this.findForWebhook({ idPaiement, referenceExterne });
-
+  async confirmWebhook({ idPaiement, referenceExterne, identifiers = [], status, amount, provider }) {
+    const cotisation = await this.findForWebhook({ idPaiement, referenceExterne, identifiers });
     if (!cotisation) throw new AppError('Cotisation introuvable pour ce webhook', 404);
 
-    const existingNotes = parsePaymentNotes(cotisation.notes);
-    if (cotisation.statut === 'PAYE' && existingNotes.pendingAmount == null) {
-      return cotisation;
-    }
-
     const statusUp = String(status || '').toUpperCase();
+    const attempts = getPendingAttempts(cotisation);
+    const attempt = findAttempt(attempts, [idPaiement, referenceExterne, ...identifiers]);
 
-    if (statusUp === 'SUCCESS' || statusUp === 'SUCCESSFUL' || statusUp === 'SUCCEEDED' || statusUp === 'SUCCESSFULL') {
-      const increment = resolveVersementIncrement({
-        pendingAmount: existingNotes.pendingAmount,
-        amount,
+    let result = cotisation;
+    let applied = false;
+    if (attempt && isTerminalPaymentStatus(statusUp)) {
+      result = await this.applyAttemptOutcome(cotisation.id, attempt, {
+        status: statusUp,
+        referenceExterne,
+        provider,
       });
-      if (!increment) {
-        return cotisation;
-      }
-      cotisation = await this.addVersement(cotisation, {
-        montant: increment,
-        modePaiement: 'MOBILE_MONEY',
-        provider: provider || cotisation.provider,
-        referenceExterne: referenceExterne || cotisation.referenceExterne,
-        orderId: existingNotes.orangeOrderId,
-        clearPendingNotes: true,
-      });
-    } else if (statusUp === 'FAILED' || statusUp === 'CANCELLED' || statusUp === 'EXPIRED') {
-      const dejaPaye = Number(cotisation.montantPaye || 0);
-      cotisation = await prisma.cotisation.update({
-        where: { id: cotisation.id },
-        data: {
-          statut: dejaPaye > 0 ? this.computeStatut(cotisation.montant, dejaPaye) : 'ECHOUE',
-          notes: null,
-        },
-        include: this.cotisationDetailInclude(),
-      });
+      applied = true;
     }
 
     await auditService.log({
       action: 'WEBHOOK_MOBILE_MONEY',
       entite: 'Cotisation',
       entiteId: cotisation.id,
-      details: { status: statusUp, amount, provider, idPaiement: cotisation.idPaiement },
+      details: {
+        status: statusUp,
+        amount: applied && attempt ? attempt.pendingAmount : amount,
+        provider,
+        idPaiement: cotisation.idPaiement,
+        orderId: attempt?.orderId || null,
+        ignored: applied ? undefined : 'aucune tentative en attente correspondante',
+      },
     });
 
-    dashboardService.invalidateStatsCache();
-    return cotisation;
+    if (applied) dashboardService.invalidateStatsCache();
+    return result;
   }
 
   /**

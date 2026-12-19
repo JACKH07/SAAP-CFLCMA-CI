@@ -5,7 +5,7 @@ import PaymentMethodCard from '../components/PaymentMethodCard';
 import api from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import { paths } from '../config/env';
-import { enabledPaymentMethods } from '../payments/paymentMethods';
+import { PAYMENT_METHODS, enabledPaymentMethods } from '../payments/paymentMethods';
 import { toSameOriginCheckoutUrl } from '../payments/orangeWebpay';
 import {
   formatDateHeure,
@@ -19,7 +19,9 @@ import {
 import { isActiviteRegionale } from '../utils/activiteVisibilite';
 import './PaiementPage.css';
 
-const METHODS = enabledPaymentMethods();
+// Tous les moyens sont affichés ; ceux désactivés (ex. Wave) restent grisés et inactifs.
+const METHODS = PAYMENT_METHODS;
+const DEFAULT_PROVIDER = enabledPaymentMethods()[0]?.id || 'ORANGE';
 
 function mapPaymentError(error) {
   const code = error.response?.data?.code;
@@ -43,7 +45,7 @@ export default function PaiementPage() {
   const [activite, setActivite] = useState(null);
   const [cotisation, setCotisation] = useState(null);
   const [montant, setMontant] = useState('');
-  const [provider, setProvider] = useState(METHODS[0]?.id || 'ORANGE');
+  const [provider, setProvider] = useState(DEFAULT_PROVIDER);
   const [phone, setPhone] = useState(user?.contact || '');
   const [loading, setLoading] = useState(false);
   const [loadingMeta, setLoadingMeta] = useState(true);

@@ -93,6 +93,8 @@ module.exports = {
       `${process.env.API_PUBLIC_URL || `http://localhost:${process.env.PORT || 4000}/api`}/cotisations/webhooks/orange`,
   },
   wave: {
+    // Paiements Wave suspendus tant que WAVE_ENABLED n'est pas à true.
+    enabled: process.env.WAVE_ENABLED === 'true',
     apiUrl: process.env.WAVE_API_URL || 'https://api.wave.com',
     apiKey: process.env.WAVE_API_KEY,
     webhookSecret: process.env.WAVE_WEBHOOK_SECRET,

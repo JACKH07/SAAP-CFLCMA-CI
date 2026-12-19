@@ -146,8 +146,19 @@ class WaveService {
       status = 'FAILED';
     }
 
+    const identifiers = [
+      data.client_reference,
+      body.client_reference,
+      data.id,
+      data.transaction_id,
+      body.id,
+      body.referenceExterne,
+    ]
+      .filter(Boolean)
+      .map(String);
     return {
       provider: 'WAVE',
+      identifiers: [...new Set(identifiers)],
       idPaiement: data.client_reference || body.client_reference || body.idPaiement || null,
       referenceExterne:
         data.id || data.transaction_id || body.id || body.referenceExterne || null,

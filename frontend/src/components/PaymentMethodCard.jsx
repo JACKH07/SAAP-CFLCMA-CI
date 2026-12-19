@@ -23,6 +23,8 @@ export default function PaymentMethodCard({ method, selected, onSelect, disabled
         if (!disabled && method.enabled) onSelect?.(method.id);
       }}
       aria-pressed={isSelected}
+      aria-disabled={disabled || !method.enabled}
+      title={method.enabled ? undefined : `${method.name} est momentanément indisponible`}
       disabled={disabled || !method.enabled}
       style={{
         '--pm-accent': method.accent,
@@ -40,6 +42,9 @@ export default function PaymentMethodCard({ method, selected, onSelect, disabled
       <span className="payment-method-card__meta">
         <span className="payment-method-card__name">{method.name}</span>
         {isSelected && <span className="payment-method-card__check">Sélectionné</span>}
+        {!method.enabled && (
+          <span className="payment-method-card__check">Indisponible</span>
+        )}
       </span>
     </button>
   );

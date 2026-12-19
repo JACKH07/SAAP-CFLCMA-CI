@@ -75,6 +75,7 @@ async function handleProviderWebhook(provider, req, res) {
   const data = await cotisationService.confirmWebhook({
     idPaiement: parsed.idPaiement,
     referenceExterne: parsed.referenceExterne,
+    identifiers: parsed.identifiers,
     status: parsed.status,
     amount: parsed.amount,
     provider: parsed.provider || provider,
@@ -91,6 +92,7 @@ exports.webhookOrange = asyncHandler(async (req, res) => {
     const data = await cotisationService.confirmWebhook({
       idPaiement: parsed.idPaiement,
       referenceExterne: parsed.referenceExterne,
+      identifiers: parsed.identifiers,
       status: parsed.status,
       amount: parsed.amount,
       provider: 'ORANGE',
